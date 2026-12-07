@@ -1,10 +1,1 @@
-{
-  "name": "BipolarChat",
-  "short_name": "BipolarChat",
-  "description": "پیام‌رسان BipolarChat",
-  "start_url": "./",
-  "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#1677e8",
-  "orientation": "portrait"
-}
+{"name":"BipolarChat","short_name":"BipolarChat","start_url":".","display":"standalone","dir":"rtl","lang":"fa","background_color":"#ffffff","theme_color":"#3390ec","icons":[{"src":"bipolarchat-logo.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
