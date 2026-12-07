@@ -1,1 +1,1 @@
-{"name":"BipolarChat","short_name":"BipolarChat","start_url":".","display":"standalone","dir":"rtl","lang":"fa","background_color":"#ffffff","theme_color":"#3390ec","icons":[{"src":"bipolarchat-logo.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
+{"name":"BipolarChat","short_name":"BipolarChat","start_url":".","display":"standalone","dir":"rtl","lang":"fa","background_color":"#0a0d1f","theme_color":"#0a0d1f","icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},{"src":"bipolarchat-logo.svg","sizes":"any","type":"image/svg+xml"}]}
