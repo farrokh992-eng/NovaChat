@@ -14,7 +14,7 @@ jobs:
       - name: Build web + Android project
         run: |
           mkdir -p www assets
-          cp index.html style.css app.js config.js manifest.webmanifest bipolarchat-logo.svg icon-192.png www/
+          cp index.html style.css app.js config.js manifest.webmanifest bipolarchat-logo.svg icon-192.png vazirmatn.woff2 www/
           cp icon.png assets/icon-only.png
           cp icon.png assets/splash.png
           cp icon.png assets/splash-dark.png
