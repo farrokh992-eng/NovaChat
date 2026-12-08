@@ -1,3 +1,5 @@
+@font-face{font-family:Vazirmatn;src:url(vazirmatn.woff2) format("woff2");font-weight:100 900;font-display:swap}
+html{font-synthesis:none}
 /* themes: data-theme on <html>. Light: sky rose mint sand · Dark: night amoled violet forest */
 :root{--bg:#fff;--bg2:#f1f4f8;--tx:#10151c;--mu:#7a8591;--ac:#3390ec;--out:#dcefff;--in:#fff;--chat:#e6edf3;--bd:#e3e8ee;--glass:#ffffffb8;--fs:15px;--wall:radial-gradient(circle at 20% 10%,#ffffff55,transparent 50%)}
 :root[data-theme=rose]{--ac:#e8457a;--out:#ffe3ee;--chat:#f6e8ee;--bg2:#faf1f4}
@@ -124,3 +126,6 @@ dialog .list{max-height:260px}
 .stats{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;padding:12px 6px}.stats b{display:block;font-size:19px}.stats small{color:var(--mu)}
 @media(max-width:760px){.app.open .side{visibility:hidden}.nav{inset-inline:12px}}
 .sheet>div{max-height:75vh;overflow:auto}
+
+.grp .chip{background:var(--bg2);color:var(--ac);cursor:pointer;margin:0}.grp .chip.danger{color:#e53935}
+.it textarea{min-height:70px}

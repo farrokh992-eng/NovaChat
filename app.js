@@ -57,8 +57,8 @@ function stop() {
 
 /* ---------- chat list ---------- */
 const partner = c => c.conversation_members?.map(m => m.profiles).find(p => p && p.id !== me.id);
-const ctitle = c => c.kind === "private" ? (partner(c)?.display_name || c.title || "پیام‌های ذخیره‌شده") : (c.title || "گروه");
-const cpic = c => c.kind === "private" ? partner(c)?.avatar_url : null;
+const ctitle = c => c.kind === "private" ? (partner(c)?.display_name || c.bot?.display_name || c.title || "پیام‌های ذخیره‌شده") : (c.title || "گروه");
+const cpic = c => c.kind === "private" ? (partner(c)?.avatar_url || c.bot?.avatar_url) : null;
 const prev = m => !m ? "" : m.message_type === "voice" ? "پیام صوتی" : m.message_type === "file" && m.body === "فایل" ? "فایل" : (m.body || "").slice(0, 60);
 async function loadChats() {
   await Promise.all(["ensure_notification_chat", "ensure_saved_messages_chat"].map(f => sb.rpc(f).then(() => {}, () => {})));
@@ -68,19 +68,30 @@ async function loadChats() {
   chats = (data || []).map(r => r.conversations).filter(Boolean);
   await Promise.all(chats.map(async c => {
     c.unread = old[c.id] || 0;
-    const { data: l } = await sb.from("messages").select("body,message_type,created_at,sender_id").eq("conversation_id", c.id).order("created_at", { ascending: false }).limit(1);
-    c.last = l?.[0] || null;
+    const { data: l } = await sb.from("messages").select("body,message_type,created_at,sender_id,bot_id").eq("conversation_id", c.id).order("created_at", { ascending: false }).limit(1);
+    c.last = l?.[0] || null; if (c.last?.bot_id && !bcache[c.last.bot_id]) await hydrate([c.last]); c.bot = c.last?.bot_id ? bcache[c.last.bot_id] : null;
   }));
   renderChats();
 }
 /* ---------- messages ---------- */
-const SEL = () => "id,conversation_id,sender_id,body,message_type,file_url,file_name,mime_type,duration_seconds,reply_to_id,created_at" + (hasEdit ? ",edited_at" : "") + ",profiles(id,display_name,username,avatar_url,is_verified),bot_accounts(display_name)";
+const SEL = () => "id,conversation_id,sender_id,bot_id,body,message_type,file_url,file_name,mime_type,duration_seconds,reply_to_id,created_at" + (hasEdit ? ",edited_at" : "");
+const pcache = {}, bcache = {};
+async function hydrate(arr) {
+  (chats || []).forEach(c => (c.conversation_members || []).forEach(m => m.profiles && (pcache[m.profiles.id] = m.profiles)));
+  if (me?.profile) pcache[me.id] = me.profile;
+  const pid = [...new Set(arr.map(m => m.sender_id).filter(x => x && !pcache[x]))], bid = [...new Set(arr.map(m => m.bot_id).filter(x => x && !bcache[x]))];
+  await Promise.all([
+    pid.length && sb.from("profiles").select("id,display_name,username,avatar_url").in("id", pid).then(r => (r.data || []).forEach(p => pcache[p.id] = p)),
+    bid.length && sb.from("bot_accounts").select("id,display_name,username,avatar_url").in("id", bid).then(r => (r.data || []).forEach(b => bcache[b.id] = b))]);
+  arr.forEach(m => { m.profiles = pcache[m.sender_id] || null; m.bot = bcache[m.bot_id] || null; });
+  return arr;
+}
 async function fetchMsgs(id, before) {
   const run = () => { let q = sb.from("messages").select(SEL()).eq("conversation_id", id).order("created_at", { ascending: false }).limit(60); if (before) q = q.lt("created_at", before); return q; };
   let { data, error } = await run();
   if (error && /edited_at/.test(error.message)) { hasEdit = false; ({ data, error } = await run()); }
   if (error) { toast("پیام‌ها بارگذاری نشدند."); return []; }
-  return (data || []).reverse();
+  return hydrate((data || []).reverse());
 }
 async function openChat(id) {
   const c = chats.find(x => x.id === id); if (!c) return; cur = c; c.unread = 0; reply = editing = null; ctxUpdate();
@@ -93,10 +104,10 @@ async function openChat(id) {
 }
 function head() {
   if (!cur) return; const n = cur.conversation_members?.length || 0;
-  $("sub").textContent = cur.kind === "private" ? (partner(cur)?.username ? "@" + partner(cur).username : "") : cur.kind === "channel" ? "کانال" : `${n.toLocaleString("fa-IR")} عضو`;
+  $("sub").textContent = cur.kind === "private" ? (partner(cur)?.username ? "\u2066@" + partner(cur).username + "\u2069" : "") : cur.kind === "channel" ? "کانال" : `${n.toLocaleString("fa-IR")} عضو`;
 }
 function bubble(m, p) {
-  const own = m.sender_id === me.id, nm = m.profiles?.display_name || m.bot_accounts?.display_name || "";
+  const own = m.sender_id === me.id, nm = m.profiles?.display_name || m.bot?.display_name || "";
   let h = !p || new Date(p.created_at).toDateString() !== new Date(m.created_at).toDateString() ? `<div class="day"><span>${fD(m.created_at)}</span></div>` : "";
   const r = m.reply_to_id && msgs.find(x => x.id === m.reply_to_id); let media = "";
   if (m.file_url) {
@@ -129,7 +140,7 @@ async function send() {
   const tid = "tmp" + Date.now(); msgs.push({ ...row, id: tid, created_at: new Date().toISOString(), profiles: me.profile, pending: 1 }); renderMsgs(true);
   const { data, error } = await sb.from("messages").insert(row).select(SEL()).single();
   msgs = msgs.filter(x => x.id !== tid);
-  if (error) { renderMsgs(); toast(error.message || "ارسال نشد."); $("input").value = t; grow(); } else addMsg(data);
+  if (error) { renderMsgs(); toast(error.message || "ارسال نشد."); $("input").value = t; grow(); } else { await hydrate([data]); addMsg(data); }
 }
 function grow() { const i = $("input"); i.style.height = "auto"; i.style.height = Math.min(i.scrollHeight, 140) + "px"; const e = !i.value.trim(); $("sendBtn").hidden = e; $("micBtn").hidden = !e; }
 $("input").oninput = () => { grow(); typing(); };
@@ -148,6 +159,8 @@ $("msgs").onclick = e => {
   const m = msgs.find(x => x.id === b.dataset.id); if (!m || m.pending) return;
   const own = m.sender_id === me.id, acts = [["پاسخ", () => { reply = m; editing = null; ctxUpdate(); $("input").focus(); }], ["کپی", () => navigator.clipboard?.writeText(m.body).then(() => toast("کپی شد"))]];
   acts.push(["بازارسال", () => fwd(m)]);
+  if (!own) acts.push(["گزارش", () => report("message", m.id, m.conversation_id, m.id)]);
+  if (!own && me.level !== "user") acts.push(["حذف (مدیر)", async () => { if (!confirm("پیام برای همه حذف شود؟")) return; const { error } = await sb.rpc("admin_delete_message", { mid: m.id }); if (error) toast("انجام نشد؛ upgrade.sql را اجرا کنید."); else { msgs = msgs.filter(x => x.id !== m.id); renderMsgs(); } }, 1]);
   if (own && !m.file_url) acts.push(["ویرایش", () => { editing = m; reply = null; ctxUpdate(); $("input").value = m.body; grow(); $("input").focus(); }]);
   if (own) acts.push(["حذف", async () => { if (!confirm("این پیام حذف شود؟")) return; const { error } = await sb.from("messages").delete().eq("id", m.id); if (error) toast("حذف انجام نشد (upgrade.sql اجرا شده؟)"); else { msgs = msgs.filter(x => x.id !== m.id); renderMsgs(); } }]);
   const row = document.createElement("div"); row.className = "rxr"; ["👍", "❤️", "😂", "😮", "😢", "🔥"].forEach(x => { const y = document.createElement("button"); y.textContent = x; y.onclick = () => { $("sheet").hidden = true; react(m.id, x); }; row.append(y); }); sheet(acts, row);
@@ -159,8 +172,8 @@ function subscribe() {
   live = sb.channel("msgs").on("postgres_changes", { event: "*", schema: "public", table: "messages" }, async p => {
     if (p.eventType === "DELETE") { msgs = msgs.filter(x => x.id !== p.old.id); if (cur) renderMsgs(); return; }
     const id = p.new.conversation_id, c = chats.find(x => x.id === id); if (!c) { loadChats(); return; }
-    if (p.eventType === "INSERT") { c.last = p.new; notify(p.new, c); if ((!cur || cur.id !== id) && p.new.sender_id !== me.id) c.unread++; }
-    if (cur?.id === id) { const { data } = await sb.from("messages").select(SEL()).eq("id", p.new.id).single(); if (data) p.eventType === "UPDATE" ? (msgs = msgs.map(x => x.id === data.id ? data : x), renderMsgs()) : addMsg(data); }
+    if (p.eventType === "INSERT") { c.last = p.new; if (p.new.bot_id && !c.bot) { await hydrate([p.new]); c.bot = p.new.bot; } notify(p.new, c); if ((!cur || cur.id !== id) && p.new.sender_id !== me.id) c.unread++; }
+    if (cur?.id === id) { const { data } = await sb.from("messages").select(SEL()).eq("id", p.new.id).single(); if (data) await hydrate([data]); if (data) p.eventType === "UPDATE" ? (msgs = msgs.map(x => x.id === data.id ? data : x), renderMsgs()) : addMsg(data); }
     renderChats();
   }).subscribe();
   live2 = sb.channel("rx").on("postgres_changes", { event: "*", schema: "public", table: "message_reactions" }, () => { clearTimeout(rxT); rxT = setTimeout(loadRx, 300); }).subscribe();
@@ -207,7 +220,7 @@ async function find(raw) {
   const [u, c] = await Promise.all([
     sb.from("profiles").select("id,display_name,username,avatar_url,is_verified").neq("id", me.id).or(`username.ilike.%${q}%,display_name.ilike.%${q}%`).limit(10),
     sb.from("conversations").select("id,title,username,kind").eq("is_public", true).ilike("username", `%${q}%`).limit(5)]);
-  $("res").innerHTML = (u.data || []).map(p => `<button class="row" data-u="${p.id}">${av(p.display_name, p.avatar_url, 40)}<div class="m"><b><span>${esc(p.display_name)}</span></b><small><span>${p.username ? "@" + esc(p.username) : ""}</span></small></div></button>`).join("") +
+  $("res").innerHTML = (u.data || []).map(p => `<button class="row" data-u="${p.id}">${av(p.display_name, p.avatar_url, 40)}<div class="m"><b><span>${esc(p.display_name)}</span></b><small><span>${p.username ? at(p.username) : ""}</span></small></div></button>`).join("") +
     (c.data || []).map(x => `<button class="row" data-c="${x.id}" data-n="${esc(x.username)}">${av(x.title, null, 40)}<div class="m"><b><span>${esc(x.title)}</span></b><small><span>@${esc(x.username)}</span></small></div></button>`).join("") || '<div class="empty" style="margin:12px auto;display:table">نتیجه‌ای نیست</div>';
 }
 $("res").onclick = async e => {
@@ -244,13 +257,17 @@ function applyCfg() {
   d.style.setProperty("--fs", cfg.fs + "px"); d.style.setProperty("--wall", WALLS[cfg.wall] || "none");
 }
 applyCfg();
+const at = u => `<bdi dir="ltr">@${esc(u)}</bdi>`;
 const VF = '<svg class="vf" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M7.5 12.5l3 3 6-6.5" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const isV = c => c.kind === "private" ? partner(c)?.is_verified : c.is_verified;
 const link = h => h.replace(/(https?:\/\/[^\s<]+)/g, '<a class="fl" href="$1" target="_blank" rel="noopener">$1</a>');
 async function loadMe() {
-  const S = "id,display_name,username,bio,avatar_url,role,is_verified,created_at"; let { data } = await sb.from("profiles").select(S).eq("id", me.id).single();
-  if (data && data.role === "user") { await sb.rpc("claim_owner").then(() => {}, () => {}); ({ data } = await sb.from("profiles").select(S).eq("id", me.id).single()); }
-  me.profile = data;
+  me.level = await sb.rpc("my_admin_level").then(r => r.data || "user", () => "user");
+  if (me.level === "user") await sb.rpc("claim_owner").then(async () => { me.level = await sb.rpc("my_admin_level").then(r => r.data || "user", () => "user"); }, () => {});
+  for (const S of ["id,display_name,username,bio,avatar_url,role,is_verified,created_at", "id,display_name,username,avatar_url,role,is_verified", "id,display_name,username,avatar_url"]) {
+    const r = await sb.from("profiles").select(S).eq("id", me.id).single(); if (!r.error && r.data) { me.profile = r.data; break; }
+  }
+  if (me.level !== "user") sb.rpc("ensure_reports_chat").then(() => {}, () => {});
 }
 function sheet(acts, top) {
   const s = $("sheet"); s.innerHTML = "<div></div>"; const d = s.firstChild; if (top) d.append(top);
@@ -293,9 +310,10 @@ async function rpcDo(fn, c, msg) {
   if (cur?.id === c.id) history.state === "chat" ? history.back() : closeChat(); await loadChats(); toast("انجام شد");
 }
 function chatMenu(c, withSearch) {
-  if (!c) return; const own = c.owner_id === me.id || me.profile?.role === "owner", a = [];
+  if (!c) return; const own = c.owner_id === me.id || me.level === "owner", a = [];
   if (withSearch) a.push(["جستجو در گفتگو", toggleSearch]);
   a.push([cfg.pin[c.id] ? "برداشتن سنجاق" : "سنجاق گفتگو", () => tog("pin", c.id)], [cfg.mute[c.id] ? "صدادار کردن" : "بی‌صدا کردن", () => tog("mute", c.id)], [cfg.arch[c.id] ? "خروج از بایگانی" : "بایگانی", () => tog("arch", c.id)]);
+  if (!c.bot && !(c.kind === "private" && !partner(c))) a.push(["گزارش", () => report(c.kind === "private" ? "user" : "conversation", c.kind === "private" ? partner(c).id : c.id, c.id)]);
   if (c.kind === "private" || !own) a.push([c.kind === "private" ? "حذف گفتگو" : "ترک " + (c.kind === "channel" ? "کانال" : "گروه"), () => rpcDo("leave_conversation", c, "مطمئنید؟"), 1]);
   if (c.kind !== "private" && own) a.push(["حذف کامل برای همه", () => rpcDo("delete_conversation", c, "این " + (c.kind === "channel" ? "کانال" : "گروه") + " و همه‌ی پیام‌هایش برای همیشه حذف شود؟"), 1]);
   sheet(a);
@@ -305,10 +323,17 @@ function toggleSearch() { const h = !$("sbar").hidden; $("sbar").hidden = h; cha
 $("cq").oninput = e => { chatQ = e.target.value.trim().toLowerCase(); renderMsgs(true); };
 const list = () => chatQ ? msgs.filter(m => (m.body || "").toLowerCase().includes(chatQ)) : msgs;
 async function canPost(c) {
-  if (c.kind !== "channel" || c.owner_id === me.id || ["owner", "admin"].includes(me.profile?.role)) return true;
+  if (c.kind !== "channel" || c.owner_id === me.id || me.level !== "user") return true;
   const { data } = await sb.from("conversation_admins").select("user_id").eq("conversation_id", c.id).eq("user_id", me.id).maybeSingle(); return !!data;
 }
 
+/* reports */
+function report(type, target, conv, mid) {
+  sheet(["اسپم", "محتوای نامناسب", "توهین یا آزار", "کلاهبرداری", "سایر"].map(r => [r, async () => {
+    const { error } = await sb.rpc("submit_report", { p_type: type, p_target: target, p_conversation: conv || null, p_message: mid || null, p_reason: r });
+    toast(error ? "گزارش ثبت نشد." : "گزارش برای مدیران ارسال شد.");
+  }]));
+}
 /* reactions, forward, emoji */
 async function loadRx() {
   const ids = msgs.filter(m => !String(m.id).startsWith("tmp")).map(m => m.id); if (!cur || !ids.length) return;
@@ -340,7 +365,7 @@ function notify(m, c) {
 }
 
 /* contacts */
-const userRow = p => `<button class="row" data-u="${p.id}">${av(p.display_name, p.avatar_url, 44)}<div class="m"><b><span>${esc(p.display_name)}${p.is_verified ? VF : ""}</span></b><small><span>${p.username ? "@" + esc(p.username) : ""}</span></small></div></button>`;
+const userRow = p => `<button class="row" data-u="${p.id}">${av(p.display_name, p.avatar_url, 44)}<div class="m"><b><span>${esc(p.display_name)}${p.is_verified ? VF : ""}</span></b><small><span>${p.username ? at(p.username) : ""}</span></small></div></button>`;
 async function renderContacts() {
   const q = $("q").value.trim().replace(/^@/, "").replace(/[,()%*\\]/g, ""), mine = new Map();
   chats.filter(c => c.kind === "private").forEach(c => { const p = partner(c); if (p) mine.set(p.id, p); });
@@ -384,26 +409,33 @@ $("pgSettings").oninput = e => { if (e.target.id === "fs") { cfg.fs = +e.target.
 
 /* profile + admin panel */
 async function renderProfile() {
-  const p = me.profile || {}, adm = ["owner", "admin"].includes(p.role), ow = p.role === "owner", { data: { user } } = await sb.auth.getUser();
-  $("pgProfile").innerHTML = `<div class="hero ${adm ? "adm" : ""}"><div id="myav">${av(p.display_name, p.avatar_url, 92)}</div><h2>${esc(p.display_name)}${p.is_verified || adm ? VF : ""}</h2><small>${p.username ? "@" + esc(p.username) : "بدون نام کاربری"}</small><div>${ow ? '<span class="chip gold">👑 مدیر کل</span>' : adm ? '<span class="chip gold">مدیر</span>' : ""}<span class="chip">عضو از ${new Date(p.created_at || Date.now()).toLocaleDateString("fa-IR", { year: "numeric", month: "long" })}</span></div></div>
+  const p = me.profile || {}, adm = me.level !== "user", ow = me.level === "owner", { data: { user } } = await sb.auth.getUser();
+  $("pgProfile").innerHTML = `<div class="hero ${adm ? "adm" : ""}"><div id="myav">${av(p.display_name, p.avatar_url, 92)}</div><h2>${esc(p.display_name)}${p.is_verified || adm ? VF : ""}</h2><small>${p.username ? at(p.username) : "بدون نام کاربری"}</small><div>${ow ? '<span class="chip gold">👑 مدیر کل</span>' : adm ? '<span class="chip gold">مدیر</span>' : ""}<span class="chip">عضو از ${new Date(p.created_at || Date.now()).toLocaleDateString("fa-IR", { year: "numeric", month: "long" })}</span></div></div>
   <div class="grp"><h4>درباره من</h4><div class="it"><span>${esc(p.bio || "—")}</span></div><div class="it"><small>ایمیل</small><span dir="ltr" style="text-align:end">${esc(user?.email || "")}</span></div><button class="it" data-a="edit"><span>ویرایش پروفایل</span></button></div>${adm ? '<div id="admBox"></div>' : ""}`;
   if (adm) adminPanel(ow);
 }
 async function adminPanel(ow) {
-  const cnt = (t, f) => { let q = sb.from(t).select("*", { count: "exact", head: true }); return f ? f(q) : q; };
-  const [u, c, m, us, cs] = await Promise.all([cnt("profiles"), cnt("conversations", q => q.eq("is_public", true)), cnt("messages"),
-    sb.from("profiles").select("id,display_name,username,avatar_url,is_verified").order("created_at", { ascending: false }).limit(30),
-    sb.from("conversations").select("id,title,username,kind").neq("kind", "private").order("created_at", { ascending: false }).limit(30)]);
-  const n = x => (x.count ?? 0).toLocaleString("fa-IR"), b = $("admBox"); if (!b) return;
-  b.innerHTML = `<div class="grp"><h4>پنل مدیریت</h4><div class="stats"><div><b>${n(u)}</b><small>کاربر</small></div><div><b>${n(c)}</b><small>گروه/کانال عمومی</small></div><div><b>${n(m)}</b><small>پیام قابل‌مشاهده</small></div></div></div>
-  <div class="grp"><h4>کاربران اخیر</h4>${(us.data || []).map(p => `<div class="it">${av(p.display_name, p.avatar_url, 34)}<span>${esc(p.display_name)}${p.is_verified ? VF : ""} <small>${p.username ? "@" + esc(p.username) : ""}</small></span>${ow ? `<button class="chip" style="color:var(--ac);background:var(--bg2)" data-v="${p.id}" data-s="${p.is_verified ? 0 : 1}">${p.is_verified ? "لغو تیک" : "تأیید ✓"}</button>` : ""}</div>`).join("")}</div>
-  <div class="grp"><h4>گروه‌ها و کانال‌ها</h4>${(cs.data || []).map(x => `<div class="it"><span>${esc(x.title)} <small>${x.username ? "@" + esc(x.username) + " · " : ""}${x.kind === "channel" ? "کانال" : "گروه"}</small></span>${ow ? `<button class="chip danger" style="background:var(--bg2)" data-d="${x.id}">حذف</button>` : ""}</div>`).join("") || '<div class="it"><small>موردی نیست</small></div>'}</div>`;
+  const cnt = (t, f) => { const q = sb.from(t).select("id", { count: "exact", head: true }); return f ? f(q) : q; };
+  const [u, c, m, us, cs, rp] = await Promise.all([cnt("profiles"), cnt("conversations", q => q.eq("is_public", true)), cnt("messages"),
+    sb.from("profiles").select("id,display_name,username,avatar_url,is_verified").limit(40),
+    sb.from("conversations").select("id,title,username,kind,is_public").neq("kind", "private").order("created_at", { ascending: false }).limit(40),
+    sb.from("reports").select("id,reporter_id,target_type,target_id,message_id,reason,created_at").eq("status", "open").order("created_at", { ascending: false }).limit(30)]);
+  const rl = rp.data || []; await hydrate(rl.map(r => ({ sender_id: r.reporter_id })));
+  const n = x => (x.count ?? 0).toLocaleString("fa-IR"), b = $("admBox"); if (!b) return; const TF = { message: "پیام", user: "کاربر", conversation: "گفتگو" };
+  b.innerHTML = `<div class="grp"><h4>پنل مدیریت</h4><div class="stats"><div><b>${n(u)}</b><small>کاربر</small></div><div><b>${n(c)}</b><small>گروه/کانال عمومی</small></div><div><b>${rl.length.toLocaleString("fa-IR")}</b><small>گزارش باز</small></div></div></div>
+  <div class="grp"><h4>ارسال اعلان (ربات Notification)</h4><div class="it" style="flex-direction:column;align-items:stretch"><textarea id="bcText" rows="3" placeholder="متن اعلان برای همه‌ی کاربران"></textarea><button class="primary" data-a="bcAll">ارسال به همه</button></div></div>
+  <div class="grp"><h4>گزارش‌ها${rp.error ? " (upgrade.sql را اجرا کنید)" : ""}</h4>${rl.map(r => `<div class="it" style="flex-wrap:wrap"><span>${TF[r.target_type] || ""} — ${esc(r.reason)}<br><small>${esc(pcache[r.reporter_id]?.display_name || "؟")} · ${fT(r.created_at)}</small></span>${r.message_id ? `<button class="chip danger" data-rd="${r.id}" data-del="1">حذف پیام</button>` : ""}${r.target_type === "conversation" ? `<button class="chip danger" data-rd="${r.id}" data-del="1">حذف گفتگو</button>` : ""}<button class="chip" data-rd="${r.id}" data-st="dismissed">رد</button><button class="chip" data-rd="${r.id}" data-st="resolved">بسته</button></div>`).join("") || '<div class="it"><small>گزارش بازی نیست</small></div>'}</div>
+  <div class="grp"><h4>کاربران</h4>${(us.data || []).map(p => `<div class="it">${av(p.display_name, p.avatar_url, 34)}<span>${esc(p.display_name)}${p.is_verified ? VF : ""} <small>${p.username ? at(p.username) : ""}</small></span><button class="chip" data-n="${p.id}">اعلان</button>${ow ? `<button class="chip" data-v="${p.id}" data-s="${p.is_verified ? 0 : 1}">${p.is_verified ? "لغو تیک" : "تیک ✓"}</button>` : ""}</div>`).join("")}</div>
+  <div class="grp"><h4>گروه‌ها و کانال‌ها (${(cs.data || []).length.toLocaleString("fa-IR")})</h4>${(cs.data || []).map(x => `<div class="it"><span>${esc(x.title || "بدون نام")} <small>${x.username ? at(x.username) + " · " : ""}${x.kind === "channel" ? "کانال" : "گروه"}${x.is_public ? "" : " · خصوصی"}</small></span><button class="chip danger" data-d="${x.id}">حذف</button></div>`).join("") || '<div class="it"><small>موردی نیست</small></div>'}</div>`;
 }
 $("pgProfile").onclick = async e => {
   if (e.target.closest("#myav")) return $("pav").click();
   const t = e.target.closest("button"); if (!t) return;
   if (t.dataset.a === "edit") openEdit();
   else if (t.dataset.v) { const { error } = await sb.rpc("set_profile_verification", { p_user_id: t.dataset.v, p_verified: t.dataset.s === "1" }); toast(error ? "انجام نشد" : "انجام شد"); adminPanel(true); }
+  else if (t.dataset.a === "bcAll") { const x = $("bcText").value.trim(); if (!x) return toast("متن اعلان را بنویسید."); if (!confirm("اعلان برای همه‌ی کاربران ارسال شود؟")) return; const { data, error } = await sb.rpc("admin_broadcast", { p_text: x }); toast(error ? "ارسال نشد؛ upgrade.sql را اجرا کنید." : `برای ${data} کاربر ارسال شد`); if (!error) $("bcText").value = ""; }
+  else if (t.dataset.n) { const x = prompt("متن اعلان برای این کاربر:"); if (!x) return; const { error } = await sb.rpc("admin_broadcast", { p_text: x, p_user: t.dataset.n }); toast(error ? "ارسال نشد" : "ارسال شد"); }
+  else if (t.dataset.rd) { const { error } = await sb.rpc("admin_resolve_report", { p_id: t.dataset.rd, p_status: t.dataset.st || "resolved", p_delete: !!t.dataset.del }); toast(error ? "انجام نشد" : "انجام شد"); adminPanel(me.level === "owner"); }
   else if (t.dataset.d) { if (!confirm("حذف کامل این گفتگو برای همه؟")) return; const { error } = await sb.rpc("delete_conversation", { cid: t.dataset.d }); toast(error ? "انجام نشد؛ upgrade.sql را اجرا کنید." : "حذف شد"); if (cur?.id === t.dataset.d) closeChat(); await loadChats(); adminPanel(true); }
 };
 function openEdit() { const p = me.profile || {}; $("pn").value = p.display_name || ""; $("pu").value = p.username || ""; $("pb").value = p.bio || ""; dP.showModal(); }
@@ -413,7 +445,7 @@ $("pav").onchange = async e => {
   try {
     const img = await createImageBitmap(f), s = 256, c = document.createElement("canvas"), k = Math.min(img.width, img.height); c.width = c.height = s;
     c.getContext("2d").drawImage(img, (img.width - k) / 2, (img.height - k) / 2, k, k, 0, 0, s, s);
-    const url = c.toDataURL("image/jpeg", .82), { error } = await sb.from("profiles").update({ avatar_url: url }).eq("id", me.id); if (error) throw error;
+    const url = c.toDataURL("image/jpeg", .82), { error } = await sb.rpc("set_my_avatar", { p_url: url }); if (error) throw error;
     me.profile.avatar_url = url; toast("عکس ذخیره شد"); if (dP.open) dP.close(); renderProfile(); loadChats();
   } catch { toast("عکس ذخیره نشد."); }
 };
